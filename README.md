@@ -54,25 +54,29 @@ Three models were evaluated on the same dataset with identical preprocessing, SM
 
 | Metric                | Logistic Regression | Random Forest | HistGradientBoosting ✅ |
 | --------------------- | ------------------: | ------------: | ----------------------: |
-| **Accuracy**          |              83.00% |        91.00% |              **99.48%** |
-| **F1 Score (fraud)**  |                0.61 |          0.78 |              **0.9795** |
-| **ROC-AUC**           |                0.88 |          0.95 |              **0.9998** |
-| **Avg Precision**     |                0.72 |          0.89 |              **0.9989** |
-| **Recall (fraud)**    |                0.55 |          0.74 |                **0.98** |
-| **Precision (fraud)** |                0.68 |          0.82 |                **0.98** |
+| **Accuracy**          |              92.45% |        98.96% |              **99.48%** |
+| **F1 Score (fraud)**  |              0.7198 |        0.9595 |              **0.9795** |
+| **ROC-AUC**           |              0.8773 |        0.9990 |              **0.9998** |
+| **Avg Precision**     |              0.7184 |        0.9940 |              **0.9989** |
+| **Recall (fraud)**    |                0.76 |          0.96 |                **0.98** |
+| **Precision (fraud)** |                0.68 |          0.96 |                **0.98** |
+| **CV ROC-AUC**        |       0.8756±0.0057 |  0.9996±0.0001|        **0.9998±0.0001**|
 
 ### Why Not Logistic Regression?
 
 - **Linear decision boundary** cannot capture the complex, non-linear fraud patterns in transaction data (time-of-day × amount × distance interactions).
-- Lowest recall (0.55) — misses ~45% of actual fraud, which is unacceptable for a fraud detection system.
+- Lowest recall (0.76) — misses ~24% of actual fraud, which is unacceptable for a fraud detection system.
+- ROC-AUC of 0.8773 vs 0.9998 for HistGradientBoosting — a massive gap.
 - Suitable as a quick baseline but not for production fraud scoring.
+- Full results: run `python train_model_lr.py` → plots saved to `model_output_lr/`.
 
 ### Why Not Random Forest?
 
 - Good improvement over Logistic Regression, but still falls behind gradient boosting.
 - More prone to overfitting on small imbalanced datasets without careful tuning.
 - Slower inference than HistGradientBoosting for equivalent accuracy levels.
-- Recall of 0.74 still misses ~26% of fraud cases.
+- Recall of 0.96 still misses ~4% of fraud cases vs ~2% with HistGradientBoosting.
+- Full results: run `python train_model_rf.py` → plots saved to `model_output_rf/`.
 
 ### Why HistGradientBoosting? (Selected Model ✅)
 
@@ -129,14 +133,22 @@ weighted avg       0.99      0.99      0.99      2889
 
 ## Model Output & Plots
 
-Training generates 5 evaluation plots saved to `model_output/`:
+Each training script generates 5 evaluation plots in its own output directory:
+
+| Directory          | Model                | Key Metrics                          |
+| ------------------ | -------------------- | ------------------------------------ |
+| `model_output/`    | HistGradientBoosting | Acc=99.48%, F1=0.9795, AUC=0.9998   |
+| `model_output_rf/` | Random Forest        | Acc=98.96%, F1=0.9595, AUC=0.9990   |
+| `model_output_lr/` | Logistic Regression  | Acc=92.45%, F1=0.7198, AUC=0.8773   |
+
+Each directory contains:
 
 | Plot                   | File                         | Description                             |
 | ---------------------- | ---------------------------- | --------------------------------------- |
 | Confusion Matrix       | `confusion_matrix.png`       | True vs predicted labels heatmap        |
-| ROC Curve              | `roc_curve.png`              | ROC-AUC = 0.9998                        |
-| Precision-Recall Curve | `precision_recall_curve.png` | AP = 0.9989                             |
-| Feature Importance     | `feature_importance.png`     | Top 16 features by importance           |
+| ROC Curve              | `roc_curve.png`              | Receiver Operating Characteristic curve |
+| Precision-Recall Curve | `precision_recall_curve.png` | Precision vs Recall trade-off           |
+| Feature Importance     | `feature_importance.png`     | Top features by importance / coefficient|
 | Score Distribution     | `score_distribution.png`     | Fraud probability distribution by class |
 
 ## Project Structure
@@ -149,17 +161,31 @@ realtime-payment-scoring/
 ├── db_setup.sql                  # MySQL schema setup
 ├── fraud_data.csv                # Kaggle transaction dataset (14,446 rows)
 ├── train_model.py                # Model training with SMOTE + CV + 16 features
+├── train_model_rf.py             # Random Forest variant (benchmarking)
+├── train_model_lr.py             # Logistic Regression variant (benchmarking)
 ├── producer.py                   # Kafka producer (reads from CSV, 1 txn/sec)
 ├── consumer_scoring_to_mysql.py  # Kafka consumer + ML scoring + MySQL writer
 ├── model.joblib                  # Trained HistGradientBoosting model
 ├── model_features.joblib         # List of 16 feature names
 ├── producer.log                  # Producer runtime log
 ├── consumer.log                  # Consumer runtime log
-└── model_output/
+├── model_output/                 # HistGradientBoosting plots
+│   ├── confusion_matrix.png
+│   ├── roc_curve.png
+│   ├── precision_recall_curve.png
+│   ├── feature_importance.png
+│   └── score_distribution.png
+├── model_output_rf/              # Random Forest plots
+│   ├── confusion_matrix.png
+│   ├── roc_curve.png
+│   ├── precision_recall_curve.png
+│   ├── feature_importance.png
+│   └── score_distribution.png
+└── model_output_lr/              # Logistic Regression plots
     ├── confusion_matrix.png
     ├── roc_curve.png
     ├── precision_recall_curve.png
-    ├── feature_importance.png
+    ├── feature_coefficients.png
     └── score_distribution.png
 ```
 
@@ -173,6 +199,20 @@ realtime-payment-scoring/
 - Trains final `HistGradientBoostingClassifier` with early stopping
 - Generates 5 evaluation plots to `model_output/`
 - Saves `model.joblib` and `model_features.joblib`
+
+### `train_model_rf.py`
+
+- Same 16-feature pipeline as `train_model.py` but uses **RandomForestClassifier**
+- Uses `SimpleImputer(strategy="median")` since RF cannot handle NaN natively
+- 300 trees, max_depth=15, class_weight="balanced_subsample"
+- Generates 5 plots to `model_output_rf/` (does **not** overwrite `model.joblib`)
+
+### `train_model_lr.py`
+
+- Same 16-feature pipeline but uses **LogisticRegression** with StandardScaler
+- L2 penalty, class_weight="balanced", max_iter=1000
+- Includes feature coefficient analysis (which features push toward fraud)
+- Generates 5 plots to `model_output_lr/` (does **not** overwrite `model.joblib`)
 
 ### `producer.py`
 
